@@ -350,7 +350,9 @@ commit "$copy" "release 1"
 outcome "it verifies after the commit too" 0 "Verified: sequence 1" owner verify
 outcome "signing the same catalog twice" 1 "already signed" owner sign "$private/one.key" "$(sum)"
 edit "$copy/catalog.json" '.skills[0].title = "Another title"'
-outcome "signing without a higher sequence" 1 "sequence is not higher" owner sign "$private/one.key" "$(sum)"
+echo "not a key" >"$private/unread.key"
+outcome "signing without a higher sequence stops before the key is read" 1 "sequence is not higher" \
+  owner sign "$private/unread.key" "$(sum)"
 edit "$copy/catalog.json" '.sequence = 2 | .skills[1].id = "brand-new" | .apps |= .[1:]'
 unsign "$copy"
 echo >>"$copy/scripts/release.sh"
@@ -455,6 +457,9 @@ if [ -n "$tool" ]; then
   commit "$copy" "a release that has expired since"
   echo "a note" >"$copy/notes.md"
   outcome "an expired catalog doesn't stop a change of the docs" 0 "no reason to refuse it" check
+  list_keys "$copy" other three
+  outcome "keys that keep none are refused beside an expired catalog too" 1 "must keep at least one" check
+  list_keys "$copy" one two
   outcome "an expired catalog is still not published" 1 "expired on" \
     "$copy/scripts/release.sh" "$copy" "$work/late" HEAD
   edit "$copy/manifest.json" '.skills[0].title = "A later title"'
