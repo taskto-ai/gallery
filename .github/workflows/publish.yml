@@ -1,0 +1,89 @@
+# Publishes the signed catalog to GitHub Pages, as one deployment. It holds no key: it
+# publishes only what scripts/release.sh verifies with the public keys in public-keys.txt.
+# Without a signature it publishes nothing and says so, and what is online stays.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+env:
+  ADDRESS: gallery.taskto.ai
+
+jobs:
+  verify:
+    name: Verify the release
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read # to check the address before anything is published
+    outputs:
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the signature, the dates and every file
+        id: release
+        run: |
+          status=0
+          scripts/release.sh . "$RUNNER_TEMP/site" > "$RUNNER_TEMP/said" 2>&1 || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/said"
+          case $status in
+            0) echo "publish=true" >> "$GITHUB_OUTPUT" ;;
+            3)
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              echo "::notice title=Nothing published::$(head -n 1 "$RUNNER_TEMP/said")"
+              ;;
+            *)
+              echo "::error title=Nothing published::$(head -n 1 "$RUNNER_TEMP/said")"
+              exit 1
+              ;;
+          esac
+      # Installed entries are tied to the exact address, so nothing goes online under another
+      # one. A run started again for an older commit would put an older catalog online.
+      - name: The address is right and this is main's newest commit
+        if: ${{ steps.release.outputs.publish == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          address=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .cname) || address=
+          if [ "$address" != "$ADDRESS" ]; then
+            echo "::error title=Nothing published::GitHub Pages isn't set to $ADDRESS yet"
+            exit 1
+          fi
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error title=Nothing published::main has moved on to $head"
+            exit 1
+          fi
+      - name: Hand over the verified files
+        if: ${{ steps.release.outputs.publish == 'true' }}
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+          retention-days: 1
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: verify
+    if: ${{ needs.verify.outputs.publish == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write # GitHub Pages checks which workflow deploys
+    environment:
+      name: github-pages
+      url: https://gallery.taskto.ai/catalog.json
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

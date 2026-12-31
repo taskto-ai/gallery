@@ -1,18 +1,22 @@
-# The official gallery's source
+# The official TaskTo gallery
 
-Apps and skills for [taskto.ai's signed gallery](../docs/gallery.md), in English and Brazilian
-Portuguese. This folder is source only. It has no signature, no server points at it, and
-nothing here is part of the server or its images.
+Ready-made apps and agent skills for [taskto.ai](https://github.com/taskto-ai/taskto), in English
+and Brazilian Portuguese, published as one signed catalog. A server shows them only if its operator
+turns the gallery on, and accepts the catalog only if the signature holds
+([how the gallery works](https://github.com/taskto-ai/taskto/blob/main/docs/gallery.md)).
 
-It lives here until the gallery has a repository of its own. Nothing in it depends on where it is,
-so moving it is `git subtree split --prefix=gallery` and a push of the result.
+**Nothing is published yet.** The planned address is `https://gallery.taskto.ai/`. It works once the
+first catalog is signed and online, and the public keys are then in `public-keys.txt`.
 
 | File | What it is |
 |---|---|
 | `manifest.json` | the sequence, the dates and every entry in the release |
-| `apps/<id>-<version>.json` | an app, in the format of the [bundled templates](../docs/templates.md) |
+| `apps/<id>-<version>.json` | an app, in the format of the [bundled templates](https://github.com/taskto-ai/taskto/blob/main/docs/templates.md) |
 | `skills/<id>-<version>.md` | a skill's instructions |
-| `catalog.json` | the unsigned catalog, built from the rest and never edited by hand |
+| `catalog.json` | the catalog, built from the rest and never edited by hand |
+| `catalog.json.sig` | the owner's signature over the exact bytes of `catalog.json`; missing while a release waits for it |
+| `public-keys.txt` | the one or two public keys a signature may be made with, one on a line; missing until the owner makes them |
+| `scripts/` | the checks and the owner's signing script |
 
 ## The entries
 
@@ -56,23 +60,109 @@ actions, rules and roles are the same, and a test compares them.
 
 ## Changing or adding an entry
 
-1. Write the file. For a published entry, keep the old file, add one with the next version and change
-   the version in the manifest, in both languages. Files of versions no longer listed can go.
-2. Build the catalog from the repository's root:
+You need Go, jq, OpenSSL 3 or later, and a checkout of taskto beside this one.
+
+1. Write the file. For a published entry, keep the old file's content as it is, add one with the next
+   version and change the version in the manifest, in both languages. Files of versions no longer
+   listed can go.
+2. If the last catalog is signed, raise the sequence, set the dates and delete `catalog.json.sig`:
+   the signature is for the old catalog.
+3. Build the catalog and check everything:
 
    ```sh
-   go run ./cmd/taskto-gallery -dir gallery -first >gallery/catalog.new &&
-     mv gallery/catalog.new gallery/catalog.json
-   go test ./internal/gallery ./internal/server -run 'Official|ContractSkill'
+   (cd ../taskto && go build -o bin/taskto-gallery ./cmd/taskto-gallery)
+   ../taskto/bin/taskto-gallery -dir . -first >catalog.new && mv catalog.new catalog.json
+   scripts/check.sh ../taskto/bin/taskto-gallery origin/main
+   scripts/test.sh ../taskto/bin/taskto-gallery
    ```
 
-   Once a catalog has been published, use `-previous last.json` in place of `-first`
-   ([the steps](../docs/gallery.md#building-an-unsigned-catalog)).
-3. Try the app as an editor and as a viewer on a test server, with a throwaway signing key.
+   `check.sh` finds the last signed release in the history and compares with it, so `-first` is right
+   for building.
+4. Try the app as an editor and as a viewer on a test server, with a throwaway signing key, and a
+   skill with a real model, on material that hides an instruction and leaves facts out.
+5. Open a pull request. Its check builds the catalog again with the tool of a pinned taskto commit
+   (`TASKTO_COMMIT` in `.github/workflows/check.yml`), compares it byte for byte, refuses a published
+   file that changed under its version, and installs and uses every entry with taskto's own tests.
 
 Write everything yourself: no text, names or code from another product. Use made-up names in examples.
 Present nothing as legal, medical or tax advice. An app ships no records. What the builder's preview
 shows are sample rows the server makes from the fields.
 
-Before a release, whoever holds the signing key sets the sequence and the dates, builds again and
-signs [offline](../docs/gallery.md#signing-for-maintainers).
+## How it is published
+
+A push to `main` runs `.github/workflows/publish.yml`. It publishes the catalog, its signature and the
+listed files, and nothing else, to GitHub Pages as one deployment, and only if all of this holds:
+
+- the signature verifies over the exact bytes of `catalog.json` with a key in `public-keys.txt`;
+- the catalog hasn't expired;
+- every listed file has the size and SHA-256 the catalog says;
+- GitHub Pages is set to `gallery.taskto.ai`, and the commit is the newest on `main`.
+
+With no signature it publishes nothing and says so, and what is online stays. Anything else that fails
+is a red run. The private keys are never on GitHub, so nothing there can sign a catalog. A changed
+`public-keys.txt` gives nobody access to a server either: each server trusts only the keys its operator
+typed in.
+
+GitHub Pages may serve the old catalog and the new signature together for about ten minutes after a
+deployment. A server that fetches then refuses the pair, keeps what it has and tries again a day later,
+or when its operator refreshes.
+
+**The address and the keys must not change lightly.** A server doesn't follow redirects when it fetches
+a catalog, and an installed app or skill is tied to the exact address and the key it came with. Under
+another address or key it gets no more updates and has to be installed again. The address is a name of
+our own so that the hosting can move without changing it.
+
+## For the owner: the keys, once
+
+On your own computer, with OpenSSL 3 or later (`openssl version`; macOS's own `openssl` is another
+program, so install one with a package manager). In a clone of this repository:
+
+```sh
+mkdir -m 700 ~/gallery-keys
+scripts/sign.sh keys ~/gallery-keys
+```
+
+It asks for a passphrase for each key and prints two public keys. `gallery-current.key` signs from now
+on. `gallery-next.key` is for the day the current one is lost or has to be replaced: operators list both
+public keys from the start, so changing to it breaks nothing for them. Keep both files offline, on two
+separate media, with the passphrases somewhere else. The script refuses a folder inside a git repository.
+
+Put the two public keys in `public-keys.txt`, one on a line, the current one first, and merge that
+through a pull request. `scripts/sign.sh public <private key>` prints a public key again.
+
+## For the owner: signing a release
+
+1. Read what changed since the last release, and open the check of the newest commit on `main`. Its
+   summary shows the sequence, the expiry date and the SHA-256 of `catalog.json`.
+2. In an up-to-date clone:
+
+   ```sh
+   git switch main && git pull
+   scripts/sign.sh hash
+   git switch -c sign-release
+   scripts/sign.sh sign ~/gallery-keys/gallery-current.key <the SHA-256 from the check>
+   scripts/sign.sh verify
+   git add catalog.json.sig && git commit -m "chore: sign the catalog" && git push -u origin sign-release
+   ```
+
+   `sign` refuses if the catalog isn't the one the check saw, and writes nothing unless the signature
+   verifies. The private key stays where it is: only `catalog.json.sig` is committed.
+3. Open the pull request, wait for the check and merge it. That publishes.
+4. Compare what is online. The first line must be the same SHA-256, and the second `200`:
+
+   ```sh
+   curl -sS https://gallery.taskto.ai/catalog.json | openssl dgst -sha256 -r
+   curl -sS -o /dev/null -w '%{http_code}\n' https://gallery.taskto.ai/catalog.json.sig
+   ```
+
+## Renewal: every 90 days
+
+A catalog is valid for 90 days. After `expires_at` a server refuses it: installed apps and skills keep
+working, but nothing new can be installed from the gallery. **Only the owner can renew it**, so start two
+weeks before the date in `manifest.json`: raise the sequence, set `published_at` to today and
+`expires_at` 90 days later, build the catalog, delete `catalog.json.sig`, merge, and sign as above. This
+is needed even when no entry changed.
+
+To stop using a key, sign the next release with `gallery-next.key`, make a new spare, and give operators
+the new pair of public keys. An app or skill installed under the old key has to be installed again to
+get updates.
