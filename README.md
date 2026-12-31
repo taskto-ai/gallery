@@ -6,7 +6,9 @@ turns the gallery on, and accepts the catalog only if the signature holds
 ([how the gallery works](https://github.com/taskto-ai/taskto/blob/main/docs/gallery.md)).
 
 **Nothing is published yet.** The planned address is `https://gallery.taskto.ai/`. It works once the
-first catalog is signed and online, and the public keys are then in `public-keys.txt`.
+first catalog is signed and online. The public keys are then in `public-keys.txt` and in
+[taskto's documentation](https://github.com/taskto-ai/taskto/blob/main/docs/gallery.md#the-official-gallery):
+compare the two before you use them.
 
 | File | What it is |
 |---|---|
@@ -63,8 +65,8 @@ actions, rules and roles are the same, and a test compares them.
 You need Go, jq, OpenSSL 3 or later, and a checkout of taskto beside this one.
 
 1. Write the file. For a published entry, keep the old file's content as it is, add one with the next
-   version and change the version in the manifest, in both languages. Files of versions no longer
-   listed can go.
+   version and change the version in the manifest, in both languages. Remove the
+   files of versions no longer listed: the check refuses a file that isn't in the catalog.
 2. If the last catalog is signed, raise the sequence, set the dates and delete `catalog.json.sig`:
    the signature is for the old catalog.
 3. Build the catalog and check everything:
@@ -76,13 +78,17 @@ You need Go, jq, OpenSSL 3 or later, and a checkout of taskto beside this one.
    scripts/test.sh ../taskto/bin/taskto-gallery
    ```
 
-   `check.sh` finds the last signed release in the history and compares with it, so `-first` is right
-   for building.
+   `check.sh` finds the signed releases in the history and compares with them, so `-first` is right
+   for building. It needs the whole history (`git fetch --unshallow` in a shallow clone).
 4. Try the app as an editor and as a viewer on a test server, with a throwaway signing key, and a
    skill with a real model, on material that hides an instruction and leaves facts out.
 5. Open a pull request. Its check builds the catalog again with the tool of a pinned taskto commit
-   (`TASKTO_COMMIT` in `.github/workflows/check.yml`), compares it byte for byte, refuses a published
-   file that changed under its version, and installs and uses every entry with taskto's own tests.
+   (`TASKTO_COMMIT` in `.github/workflows/check.yml`), compares it byte for byte, refuses a file that
+   changed under a version any signed release had, and installs and uses every entry with taskto's own
+   tests.
+
+Once a catalog has expired, a pull request that leaves the entries and the catalog alone still passes.
+Nothing is published until the catalog is renewed.
 
 Write everything yourself: no text, names or code from another product. Use made-up names in examples.
 Present nothing as legal, medical or tax advice. An app ships no records. What the builder's preview
@@ -90,32 +96,73 @@ shows are sample rows the server makes from the fields.
 
 ## How it is published
 
-A push to `main` runs `.github/workflows/publish.yml`. It publishes the catalog, its signature and the
-listed files, and nothing else, to GitHub Pages as one deployment, and only if all of this holds:
+A push to `main` runs `.github/workflows/publish.yml`. It can also be started by hand: Actions →
+Publish → Run workflow, on `main`. It publishes the catalog, its signature and the listed files, and
+nothing else, to GitHub Pages as one deployment, and only if all of this holds:
 
-- the signature verifies over the exact bytes of `catalog.json` with a key in `public-keys.txt`;
-- the catalog hasn't expired;
+- the signature verifies over the exact bytes of `catalog.json` with a key that is in `public-keys.txt`
+  now **and** was there when the last release was signed (for the first release: in the first
+  `public-keys.txt` ever merged);
+- `public-keys.txt` didn't change together with the signature, and keeps at least one of those keys;
+- the sequence is higher than the last signed release's, unless it is that very release;
+- the catalog hasn't expired, and is valid for at most 100 days;
 - every listed file has the size and SHA-256 the catalog says;
-- GitHub Pages is set to `gallery.taskto.ai`, and the commit is the newest on `main`.
+- GitHub Pages is set to `gallery.taskto.ai`, and the commit is the newest on `main`, which is asked
+  again right before the deployment.
 
 With no signature it publishes nothing and says so, and what is online stays. Anything else that fails
-is a red run. The private keys are never on GitHub, so nothing there can sign a catalog. A changed
-`public-keys.txt` gives nobody access to a server either: each server trusts only the keys its operator
-typed in.
+is a red run. The check of a pull request refuses the same things about keys, signature, sequence and
+dates.
+
+### What protects the keys, and what doesn't
+
+The private keys are never on GitHub, so nothing there can sign with them. Someone who can merge here
+could still try to have a key of their own accepted:
+
+- **Replacing the keys and signing in one pull request** is refused, and so is a list that keeps none
+  of the trusted keys.
+- **Adding their key beside an old one, then signing with it in a second pull request** is refused too.
+  A new key is trusted only after the owner has signed a release with an old key while the new one was
+  listed. `sign.sh` shows every added and removed key before it signs and asks for a `yes`. **That
+  moment is the protection: never sign over a key you didn't add.**
+- **Changing the scripts or the workflows first** gets round all of this, because they are files in this
+  repository. Reviews and the owner's look at `git diff <last release> -- scripts .github` are what
+  stands against it, not the scripts themselves.
+
+If something signed by a stranger did go online, a server that already has the gallery on would refuse
+it: it trusts only the keys its operator typed in. A **new** operator who copies the keys from here
+would trust the stranger's. That is why the keys are also in
+[taskto's documentation](https://github.com/taskto-ai/taskto/blob/main/docs/gallery.md#the-official-gallery),
+which this repository can't change. Compare the two before turning the gallery on, and don't turn it on
+if they differ. Someone who can change both repositories defeats that comparison.
 
 GitHub Pages may serve the old catalog and the new signature together for about ten minutes after a
 deployment. A server that fetches then refuses the pair, keeps what it has and tries again a day later,
 or when its operator refreshes.
 
-**The address and the keys must not change lightly.** A server doesn't follow redirects when it fetches
+**The address and the signing key must not change lightly.** A server doesn't follow redirects when it fetches
 a catalog, and an installed app or skill is tied to the exact address and the key it came with. Under
 another address or key it gets no more updates and has to be installed again. The address is a name of
 our own so that the hosting can move without changing it.
 
+## For the owner: going online, once
+
+GitHub Pages is already set to deploy from GitHub Actions with the domain `gallery.taskto.ai`, and only
+`main` may deploy. What is left, in this order:
+
+1. Verify the domain for the organisation, so that nobody else on GitHub can claim the name: the
+   organisation's Settings → Pages → Add a domain, then add the TXT record it shows and press Verify.
+2. Add the DNS record `gallery.taskto.ai CNAME taskto-ai.github.io`, answered directly, without a proxy
+   in front.
+3. When this repository's Settings → Pages says the DNS check passed and the certificate is there, turn
+   on **Enforce HTTPS**. It can't be turned on before.
+4. Make the keys and publish the public ones in both places, below.
+5. Sign the first release, below.
+
 ## For the owner: the keys, once
 
-On your own computer, with OpenSSL 3 or later (`openssl version`; macOS's own `openssl` is another
-program, so install one with a package manager). In a clone of this repository:
+On your own computer, with git, jq and OpenSSL 3 or later (`openssl version`; macOS's own `openssl` is
+another program, so install one with a package manager). In a clone of this repository:
 
 ```sh
 mkdir -m 700 ~/gallery-keys
@@ -123,32 +170,52 @@ scripts/sign.sh keys ~/gallery-keys
 ```
 
 It asks for a passphrase for each key and prints two public keys. `gallery-current.key` signs from now
-on. `gallery-next.key` is for the day the current one is lost or has to be replaced: operators list both
-public keys from the start, so changing to it breaks nothing for them. Keep both files offline, on two
+on. `gallery-next.key` is for the day the current one is lost or has to be replaced. Use long
+passphrases: the files are encrypted with AES-256 and a slow scrypt, so each use takes about a second,
+but a short passphrase can still be guessed by whoever has the file. Keep both files offline, on two
 separate media, with the passphrases somewhere else. The script refuses a folder inside a git repository.
 
-Put the two public keys in `public-keys.txt`, one on a line, the current one first, and merge that
-through a pull request. `scripts/sign.sh public <private key>` prints a public key again.
+Publish the two public keys in two places, through a pull request in each, before anything is signed:
+
+- `public-keys.txt` here, one on a line, the current one first, in a pull request with nothing else;
+- "The official gallery" in taskto's `docs/gallery.md`.
+
+`scripts/sign.sh public <private key>` prints a public key again.
 
 ## For the owner: signing a release
 
-1. Read what changed since the last release, and open the check of the newest commit on `main`. Its
-   summary shows the sequence, the expiry date and the SHA-256 of `catalog.json`.
-2. In an up-to-date clone:
+1. Open the check of the newest commit on `main`. **Sign only if the whole check is green**, not only
+   the step with the hash. Its summary shows the sequence, the expiry date and the SHA-256 of
+   `catalog.json`.
+2. Before you run anything, read what changed in the scripts themselves since the release you signed
+   last. The first command lists the commits that brought a signature: take the one you made.
 
    ```sh
    git switch main && git pull
-   scripts/sign.sh hash
-   git switch -c sign-release
-   scripts/sign.sh sign ~/gallery-keys/gallery-current.key <the SHA-256 from the check>
-   scripts/sign.sh verify
-   git add catalog.json.sig && git commit -m "chore: sign the catalog" && git push -u origin sign-release
+   git log --diff-filter=AM --format='%h %ad %an %s' -- catalog.json.sig
+   git diff <that commit> -- scripts .github
    ```
 
-   `sign` refuses if the catalog isn't the one the check saw, and writes nothing unless the signature
-   verifies. The private key stays where it is: only `catalog.json.sig` is committed.
-3. Open the pull request, wait for the check and merge it. That publishes.
-4. Compare what is online. The first line must be the same SHA-256, and the second `200`:
+   Before the first release there is none: read `scripts/` and `.github/` as they are.
+3. Sign on a branch named after the sequence:
+
+   ```sh
+   git switch -c "sign-release-$(jq -r .sequence catalog.json)"
+   scripts/sign.sh sign ~/gallery-keys/gallery-current.key <the SHA-256 from the check>
+   scripts/sign.sh verify
+   git add catalog.json.sig
+   git commit -m "chore: sign release $(jq -r .sequence catalog.json)"
+   git push -u origin HEAD
+   ```
+
+   Before it asks for the passphrase, `sign` shows the sequence, the dates, the entries added, changed
+   and removed since the last signed release, whether the scripts changed, and any change of the public
+   keys. Press Ctrl+C if anything there surprises you. It refuses if the catalog isn't the one the check
+   saw, and writes nothing unless the signature verifies. The private key stays where it is: only
+   `catalog.json.sig` is committed.
+4. Open the pull request, wait for the check and merge it. That publishes. If the run failed for a
+   reason outside the catalog, such as the DNS not being ready, start Publish by hand afterwards.
+5. Compare what is online. The first line must be the same SHA-256, and the second `200`:
 
    ```sh
    curl -sS https://gallery.taskto.ai/catalog.json | openssl dgst -sha256 -r
@@ -157,12 +224,29 @@ through a pull request. `scripts/sign.sh public <private key>` prints a public k
 
 ## Renewal: every 90 days
 
-A catalog is valid for 90 days. After `expires_at` a server refuses it: installed apps and skills keep
-working, but nothing new can be installed from the gallery. **Only the owner can renew it**, so start two
-weeks before the date in `manifest.json`: raise the sequence, set `published_at` to today and
-`expires_at` 90 days later, build the catalog, delete `catalog.json.sig`, merge, and sign as above. This
-is needed even when no entry changed.
+A catalog is valid for 90 days, and the scripts refuse more than 100. After `expires_at` a server
+refuses it: installed apps and skills keep working, but nothing new can be installed from the gallery.
+**Only the owner can renew it**, so start two weeks before the date in `manifest.json`: raise the
+sequence, set `published_at` to today and `expires_at` 90 days later, build the catalog, delete
+`catalog.json.sig`, merge, and sign as above. This is needed even when no entry changed.
 
-To stop using a key, sign the next release with `gallery-next.key`, make a new spare, and give operators
-the new pair of public keys. An app or skill installed under the old key has to be installed again to
-get updates.
+## Changing keys
+
+**Changing the signing key has a cost.** Where operators list both public keys, the catalog keeps
+working and new installs work. But an app or skill is tied to the key that signed it when it was
+installed, so **every copy installed before stops getting updates**, even with both keys listed. It
+keeps working, and has to be installed again to get updates. So go on signing with the current key for
+as long as it is safe, and change only when it is lost or someone else may have it.
+
+1. Make one new spare: `scripts/sign.sh key ~/gallery-keys/gallery-spare.key`.
+2. In a pull request with nothing else, put the public key of `gallery-next.key` first in
+   `public-keys.txt` and the new spare's second, without the old one. Change taskto's `docs/gallery.md`
+   in the same way.
+3. Raise the sequence, build, merge, and sign the release with `gallery-next.key`. `sign` shows the
+   change of keys and asks for a `yes`. From that release on, the new spare is trusted too.
+4. Tell operators to replace the old public key with the new spare's, at once if someone else may have
+   the old private key: until they do, their servers go on trusting it.
+
+To replace only a lost spare, do the same but keep the current key first and sign with it. Then nothing
+installed is affected. If both private keys are lost, no script helps: the gallery starts again with new
+keys, every operator has to type them in, and the check has to be changed to accept them.

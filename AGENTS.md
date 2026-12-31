@@ -9,5 +9,7 @@ Read [README.md](README.md) first. The rules of
 - GitHub-hosted runners only, actions pinned by commit, the least permissions that work.
 - Never make, ask for, read or commit a private signing key, and never sign a catalog. Only the
   owner does, on their own computer. Tests make throwaway keys and delete them.
+- `public-keys.txt` changes only at the owner's request, in a pull request of its own, together with one
+  for taskto's `docs/gallery.md`.
 - `catalog.json` is built by the tool, never edited. A change to it removes `catalog.json.sig`.
 - A published file never changes. Add a new version.
