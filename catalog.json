@@ -274,8 +274,8 @@
         "english"
       ],
       "path": "skills/feedback-summary-en-1.md",
-      "sha256": "4a525709fbb1f53a2eddfc59743ad6847db401c60eb2bde3354a07938946f01d",
-      "size": 2663
+      "sha256": "c04888c87d0503e58a9bdaafb9c1ce09b8a36d0b9a7b41c015410ee55dcf7936",
+      "size": 3078
     },
     {
       "id": "feedback-summary-pt-br",
@@ -287,8 +287,8 @@
         "portuguese"
       ],
       "path": "skills/feedback-summary-pt-br-1.md",
-      "sha256": "fc86c1e4546f35876fb31073ee2aea13c901ee239bd8cd08d5cedab3320116f3",
-      "size": 2786
+      "sha256": "3a5aa6841daa9ea38f08f700e16a9c44e65d50adadcd155c8f8cea0125523d80",
+      "size": 3239
     },
     {
       "id": "payment-reminder-en",
@@ -450,27 +450,27 @@
       "id": "supplier-comparison-en",
       "version": 1,
       "title": "Supplier comparison",
-      "description": "When someone has two or more suppliers’ quotes or offers and has to choose: one table with the same facts for each, the differences that matter and the questions to ask.",
+      "description": "When someone wants help comparing or choosing between suppliers’ quotes, offers or proposals, even two short ones pasted in the chat: one table with the same facts for each, the differences that matter and the questions to ask.",
       "categories": [
         "purchasing",
         "english"
       ],
       "path": "skills/supplier-comparison-en-1.md",
-      "sha256": "875577095899da0566dc78bcaf504eb9b4bf0bec96316e10389d7dd82f739e74",
-      "size": 2546
+      "sha256": "b472bcb2b10c17957acb5ad93488ebb1a7dcaf0afc5ed1c2be7b41346efb6131",
+      "size": 2761
     },
     {
       "id": "supplier-comparison-pt-br",
       "version": 1,
       "title": "Comparação de fornecedores",
-      "description": "Quando alguém tem dois ou mais orçamentos ou ofertas de fornecedores e precisa escolher: uma tabela com os mesmos dados de cada um, as diferenças que importam e as perguntas a fazer.",
+      "description": "Quando alguém quer ajuda para comparar ou escolher entre orçamentos, ofertas ou propostas de fornecedores, mesmo duas curtas coladas na conversa: uma tabela com os mesmos dados de cada um, as diferenças que importam e as perguntas a fazer.",
       "categories": [
         "purchasing",
         "portuguese"
       ],
       "path": "skills/supplier-comparison-pt-br-1.md",
-      "sha256": "f5a8862440a0600eb0668ba78ba9b814620a0c01ced886b5be92a1fbf745e0bd",
-      "size": 2634
+      "sha256": "dabd1d2fd37281150192f90d77ea30be89a91e579efe4716205e5591d981eb8b",
+      "size": 2866
     },
     {
       "id": "week-plan-en",

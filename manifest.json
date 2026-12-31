@@ -161,14 +161,14 @@
       "id": "supplier-comparison-en",
       "version": 1,
       "title": "Supplier comparison",
-      "description": "When someone has two or more suppliers’ quotes or offers and has to choose: one table with the same facts for each, the differences that matter and the questions to ask.",
+      "description": "When someone wants help comparing or choosing between suppliers’ quotes, offers or proposals, even two short ones pasted in the chat: one table with the same facts for each, the differences that matter and the questions to ask.",
       "categories": ["purchasing", "english"]
     },
     {
       "id": "supplier-comparison-pt-br",
       "version": 1,
       "title": "Comparação de fornecedores",
-      "description": "Quando alguém tem dois ou mais orçamentos ou ofertas de fornecedores e precisa escolher: uma tabela com os mesmos dados de cada um, as diferenças que importam e as perguntas a fazer.",
+      "description": "Quando alguém quer ajuda para comparar ou escolher entre orçamentos, ofertas ou propostas de fornecedores, mesmo duas curtas coladas na conversa: uma tabela com os mesmos dados de cada um, as diferenças que importam e as perguntas a fazer.",
       "categories": ["purchasing", "portuguese"]
     },
     {
