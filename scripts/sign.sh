@@ -17,18 +17,16 @@ It needs OpenSSL 3 or later, jq and git, and uses no network.
   scripts/sign.sh hash
       Prints the SHA-256 of catalog.json.
   scripts/sign.sh sign <private key> <SHA-256>
-      Shows what changed since the last signed release, signs catalog.json if that is its
-      SHA-256, writes catalog.json.sig and verifies it.
+      Shows what changed since the last signed release, signs the committed catalog.json if
+      that is its SHA-256, and writes catalog.json.sig, for you to commit.
   scripts/sign.sh verify
-      Verifies the signature, the dates and every listed file, as publishing does.
+      Verifies the committed release, as publishing does.
 
 A private key or its folder inside a git repository is refused.
 TEXT
 }
 
-here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
-. "$here/common.sh"
+. "$(dirname "$0")/common.sh"
 
 outside_a_repository() {
   local folder
@@ -74,37 +72,40 @@ keep_key() {
 }
 
 show_release() {
-  local catalog=$1 state=$2 since keys changes
+  local answer='' changed since=
   echo "About to sign:"
-  jq -r '"  sequence   \(.sequence)", "  published  \(.published_at)", "  expires    \(.expires_at)"' "$catalog"
-  if [ -e "$state/last" ]; then
-    since=$(cat "$state/commit")
-    echo "Since the last signed release, sequence $(jq -r .sequence "$state/last/catalog.json") in commit $since:"
-    changes=$(entry_changes "$state/last/catalog.json" "$catalog")
-    if git -C "$root" diff --quiet "$since" -- scripts .github; then
-      echo "  scripts and workflows: unchanged"
-    else
-      echo "  scripts and workflows: CHANGED. Read them: git diff $since -- scripts .github"
-    fi
+  jq -r '"  sequence   \(.sequence)", "  published  \(.published_at)", "  expires    \(.expires_at)"' "$now/catalog.json"
+  echo "The trusted public keys:"
+  sed 's/^/  /' "$keys"
+  if [ -e "$last" ]; then
+    since=$(cat "$work/since")
+    echo "Since the last signed release, sequence $(jq .sequence "$last/catalog.json") in commit $since:"
+    changed=$(git diff --name-only --no-renames "$since" HEAD -- . "${data[@]/#/:!}")
+    echo "  files outside the catalog: ${changed:+CHANGED. Read them before you go on:$'\n'}${changed:-unchanged}"
   else
+    echo '{"apps": [], "skills": []}' >"$work/none"
     echo "This is the first signed release:"
-    changes=$(entry_changes <(echo '{}') "$catalog")
   fi
-  echo "${changes:-  no entry changed}"
-  keys=$(key_changes "$state" "$root/public-keys.txt")
-  [ -n "$keys" ] || return 0
-  echo "PUBLIC KEYS CHANGED. Signing this makes the new list trusted for later releases:"
-  echo "$keys"
-  printf 'Did you make this change yourself? Type yes to go on: '
-  local answer=
+  jq -rn --slurpfile now "$now/catalog.json" '
+    def entries: [(.apps[] | {key: "apps/\(.id)", value: .}), (.skills[] | {key: "skills/\(.id)", value: .})] | from_entries;
+    (input | entries) as $old | ($now[0] | entries) as $new | ($old + $new | keys[])
+    | select($old[.] != $new[.])
+    | "  \(if $old[.] == null then "added  " elif $new[.] == null then "removed" else "changed" end)  \(.) version \($new[.].version // $old[.].version)"' \
+    "$(if [ -e "$last" ]; then echo "$last/catalog.json"; else echo "$work/none"; fi)"
+  if [ -e "$last" ] && [ "$(pin_of "$since")" = "$(pin_of HEAD)" ]; then
+    return
+  fi
+  echo "These public keys have signed nothing yet. Compare both with: scripts/sign.sh public <private key>"
+  printf 'Are both yours? Type yes to go on: '
   read -r answer || true
-  [ "$answer" = yes ] || refuse "the change of keys was not confirmed. Nothing was written"
+  [ "$answer" = yes ] || refuse "the public keys were not confirmed. Nothing was written"
 }
 
-need_programs
 command=${1:-}
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+case $command in
+  sign | verify | hash) start HEAD ;;
+  *) prepare ;;
+esac
 
 case "$command:$#" in
   keys:2)
@@ -135,33 +136,26 @@ case "$command:$#" in
     public_of "$2" "$work/public.der"
     ;;
   hash:1)
-    hash_of "$root/catalog.json"
+    hash_of "$now/catalog.json"
     ;;
   sign:3)
     [ -f "$2" ] || refuse "$2 is not a file"
     outside_a_repository "$(dirname "$2")"
     [ ! -L "$2" ] || refuse "$2 is a link: name the key itself"
-    signed=$work/signed
-    state=$work/state
-    candidate "$root" "$signed"
-    [ "$(hash_of "$signed/catalog.json")" = "$3" ] ||
-      refuse "catalog.json has the SHA-256 $(hash_of "$signed/catalog.json"), not $3"
-    [ -e "$signed/public-keys.txt" ] || refuse "public-keys.txt is missing: merge the public keys first"
-    read_history "$root" HEAD "$state" "$here"
-    check_keys "$state" "$signed/public-keys.txt"
-    [ ! -e "$state/last" ] || ! cmp -s "$state/last/catalog.json" "$signed/catalog.json" ||
-      refuse "this catalog is already signed, in commit $(cat "$state/commit")"
-    check_sequence "$state" "$signed/catalog.json"
-    check_dates "$signed/catalog.json"
-    show_release "$signed/catalog.json" "$state"
-    with_key "$2" openssl pkeyutl -sign -rawin -inkey "$2" -in "$signed/catalog.json" -out "$work/signature"
-    openssl base64 -A -in "$work/signature" -out "$signed/catalog.json.sig"
-    signer=$(check_signature "$state" "$signed" "$here") || refuse "nothing was written"
-    (umask 022 && cat "$signed/catalog.json.sig" >"$root/catalog.json.sig")
+    [ "$(hash_of "$now/catalog.json")" = "$3" ] ||
+      refuse "catalog.json has the SHA-256 $(hash_of "$now/catalog.json"), not $3"
+    [ -e "$keys" ] || refuse "public-keys.txt is missing: merge the public keys first"
+    higher_sequence "$now" || refuse "the sequence is not higher than the last signed release's"
+    check_dates
+    show_release
+    with_key "$2" openssl pkeyutl -sign -rawin -inkey "$2" -in "$now/catalog.json" -out "$work/signed"
+    openssl base64 -A -in "$work/signed" -out "$now/catalog.json.sig"
+    signer=$(signer_of "$now") || refuse "this key is not a trusted one. Nothing was written"
+    (umask 022 && cat "$now/catalog.json.sig" >"$root/catalog.json.sig")
     echo "Wrote catalog.json.sig, verified with the public key $signer"
     ;;
   verify:1)
-    "$here/release.sh" "$root" "$work/site" HEAD
+    "$root/scripts/release.sh" "$work/site" HEAD
     ;;
   *)
     usage >&2

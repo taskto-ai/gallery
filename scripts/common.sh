@@ -1,200 +1,187 @@
 #!/usr/bin/env bash
 
+replaced_by=""
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+data=(manifest.json catalog.json catalog.json.sig apps skills)
+
+git() {
+  command git -C "$root" "$@"
+}
+
 refuse() {
   echo "Refused: $*" >&2
   exit 1
-}
-
-size_of() {
-  wc -c <"$1" | tr -d ' '
 }
 
 hash_of() {
   openssl dgst -sha256 -r "$1" | cut -d ' ' -f 1
 }
 
-plain() {
-  [ -f "$1" ] && [ ! -L "$1" ]
-}
-
 need_programs() {
   local version
   command -v jq >/dev/null 2>&1 || refuse "this needs jq, which is not installed"
-  command -v git >/dev/null 2>&1 || refuse "this needs git, which is not installed"
   version=$(openssl version 2>&1) || version="not installed"
   [[ $version =~ ^OpenSSL\ ([0-9]+)\. && ${BASH_REMATCH[1]} -ge 3 ]] ||
     refuse "this needs OpenSSL 3 or later, and openssl here is: $version"
 }
 
-keys_in() {
-  grep -v '^$' "$1" || true
+check_tree() {
+  local problems
+  problems=$(git ls-tree -r --full-tree HEAD | awk -F '\t' '
+    { mode = substr($1, 1, 6) }
+    tolower($2) ~ /(^|\/)\.gitattributes"?$/ { print $2 " can make a checkout differ from the commit"; next }
+    mode == "160000" { print $2 " is a submodule"; next }
+    $2 !~ /^"?(manifest\.json|catalog\.json|catalog\.json\.sig|public-keys\.txt|apps|skills)("|\/|$)/ { next }
+    mode != "100644" { print $2 " is a link or executable, not a plain file"; next }
+    $2 !~ /^((manifest|catalog)\.json|catalog\.json\.sig|public-keys\.txt|apps\/[a-z0-9-]+\.json|skills\/[a-z0-9-]+\.md)$/ {
+      print $2 " has no place there" }') || refuse "the commit can't be read"
+  [ -z "$problems" ] || refuse "$problems"
 }
 
-keys_problem() {
-  local count=0 key
-  while IFS= read -r key; do
-    count=$((count + 1))
-    [[ $key =~ ^[A-Za-z0-9+/]{43}=$ ]] || {
-      echo "key $count of public-keys.txt is not a base64 Ed25519 public key"
+extract() {
+  local commit=$1 folder=$2 entries type object path
+  shift 2
+  rm -rf "${folder:?}"
+  mkdir -p "$folder/apps" "$folder/skills"
+  entries=$(git ls-tree --full-tree "$commit" "$@") || refuse "commit $commit can't be read"
+  while read -r _ type object path; do
+    [ "$type" = blob ] || continue
+    git cat-file blob "$object" >"$folder/$path" || refuse "$path of commit $commit can't be read"
+  done <<<"$entries"
+}
+
+valid_keys() {
+  local key='[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]='
+  [ -e "$1" ] && [ "$(wc -c <"$1")" -eq 90 ] && [[ $(tr -d '\0' <"$1") =~ ^($key)$'\n'($key)$ ]] &&
+    [ "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]
+}
+
+signer_of() {
+  local folder=$1 key
+  [ "$(wc -c <"$folder/catalog.json.sig")" -eq 88 ] &&
+    [[ $(tr -d '\0' <"$folder/catalog.json.sig") =~ ^[A-Za-z0-9+/]{85}[AQgw]==$ ]] ||
+    refuse "catalog.json.sig is not 64 bytes in base64 on one line with no newline after it"
+  openssl base64 -d -A -in "$folder/catalog.json.sig" -out "$work/signature"
+  while read -r key; do
+    { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00' && openssl base64 -d -A <<<"$key"; } >"$work/key.der"
+    if openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$work/key.der" \
+      -in "$folder/catalog.json" -sigfile "$work/signature" >/dev/null 2>&1; then
+      echo "$key"
       return
-    }
-  done < <(keys_in "$1")
-  [ "$count" -gt 0 ] || echo "public-keys.txt lists no key"
-  [ "$count" -le 2 ] || echo "public-keys.txt lists more than two keys"
-}
-
-common_keys() {
-  keys_in "$1" | grep -Fx -f <(keys_in "$2") || true
-}
-
-check_keys() {
-  local state=$1 keys=$2 problem
-  if [ ! -e "$keys" ]; then
-    [ ! -e "$state/trusted" ] || refuse "public-keys.txt was removed"
-    return 0
-  fi
-  problem=$(keys_problem "$keys")
-  [ -z "$problem" ] || refuse "$problem"
-  [ -e "$state/trusted" ] || return 0
-  [ -n "$(common_keys "$keys" "$state/trusted")" ] ||
-    refuse "public-keys.txt keeps none of the keys trusted so far: a change must keep at least one"
-}
-
-check_dates() {
-  local published expires now
-  published=$(jq -er '.published_at | fromdateiso8601' "$1" 2>/dev/null) ||
-    refuse "published_at is not a UTC time such as 2027-01-01T00:00:00Z"
-  expires=$(jq -er '.expires_at | fromdateiso8601' "$1" 2>/dev/null) ||
-    refuse "expires_at is not a UTC time such as 2027-03-31T00:00:00Z"
-  now=$(date -u +%s)
-  [ "$now" -lt "$expires" ] || refuse "the catalog expired on $(jq -r .expires_at "$1")"
-  [ $((expires - published)) -le 8640000 ] || refuse "the catalog is valid for more than 100 days"
-  [ $((expires - now)) -le 8640000 ] || refuse "the catalog expires more than 100 days from now"
+    fi
+  done <"$keys"
+  refuse "the signature does not verify over these exact bytes of catalog.json with a trusted public key"
 }
 
 same_release() {
-  [ -e "$1/last" ] && cmp -s "$1/last/catalog.json" "$2/catalog.json" &&
-    cmp -s "$1/last/catalog.json.sig" "$2/catalog.json.sig"
+  [ -e "$last" ] && cmp -s "$last/catalog.json" "$1/catalog.json" && cmp -s "$last/catalog.json.sig" "$1/catalog.json.sig"
 }
 
-check_sequence() {
-  jq -e -s 'length == 1 and (.[0] | type == "object" and .format == 2
-    and (.sequence | type == "number" and . >= 1 and . == floor)
-    and (.apps | type == "array") and (.skills | type == "array"))' "$2" >/dev/null 2>&1 ||
-    refuse "catalog.json is not a format 2 catalog"
-  [ -e "$1/last" ] || return 0
-  cmp -s "$1/last/catalog.json" "$2" ||
-    jq -e -n --slurpfile old "$1/last/catalog.json" --slurpfile new "$2" \
-      '$new[0].sequence > $old[0].sequence' >/dev/null ||
-    refuse "the sequence is not higher than $(jq -r .sequence "$1/last/catalog.json"), the last signed release's"
-}
-
-check_signature() {
-  local state=$1 folder=$2 scripts=$3 signer
-  [ -e "$folder/public-keys.txt" ] || refuse "there is a signature but no public key (public-keys.txt)"
-  [ -e "$state/now/public-keys.txt" ] ||
-    refuse "the public keys and a signature came together: merge public-keys.txt first, on its own"
-  cmp -s "$state/now/public-keys.txt" "$folder/public-keys.txt" ||
-    refuse "public-keys.txt changed together with a signature: change the keys in a pull request of their own"
-  check_sequence "$state" "$folder/catalog.json"
-  signer=$("$scripts/signed.sh" "$folder") || exit 1
-  [ -e "$state/trusted" ] && [ -n "$(common_keys "$state/trusted" <(echo "$signer"))" ] ||
-    refuse "the signature is by $signer, which is listed but was not when the last release was signed: sign with a key that was"
-  echo "$signer"
-}
-
-take() {
-  local repo=$1 commit=$2 folder=$3 name object
-  rm -rf "$folder"
-  mkdir -p "$folder"
-  for name in catalog.json catalog.json.sig public-keys.txt; do
-    object=$(git -C "$repo" ls-tree --full-tree "$commit" -- "$name") || refuse "commit $commit can't be read"
-    [ -n "$object" ] || continue
-    [[ $object == 100*" blob "* ]] || {
-      : >"$folder/$name"
-      continue
-    }
-    git -C "$repo" cat-file blob "$commit:$name" >"$folder/$name" || refuse "$name of commit $commit can't be read"
-  done
+higher_sequence() {
+  local before=0
+  [ ! -e "$last" ] || before=$(jq .sequence "$last/catalog.json")
+  jq -e --argjson before "$before" '.sequence | type == "number" and . > $before' "$1/catalog.json" >/dev/null 2>&1
 }
 
 read_history() {
-  local repo=$1 tip=$2 state=$3 scripts=$4 commits commit then=$3/then
-  git -C "$repo" rev-parse --verify --quiet "$tip^{commit}" >/dev/null || refuse "$tip is not a commit here"
-  [ "$(git -C "$repo" rev-parse --is-shallow-repository)" = false ] ||
-    refuse "this clone has only part of the history, where the last signed release is: run git fetch --unshallow"
-  mkdir -p "$state/now"
-  : >"$state/published"
-  : >"$state/versions"
-  commits=$(git -C "$repo" log --first-parent --reverse --format=%H "$tip" -- \
-    catalog.json catalog.json.sig public-keys.txt) || refuse "the history can't be read"
+  local commits commit then=$work/then count=0
+  commits=$(git log --first-parent --reverse --format=%H "$1" -- catalog.json catalog.json.sig public-keys.txt) ||
+    refuse "the history can't be read"
   for commit in $commits; do
-    take "$repo" "$commit" "$then"
-    if [ -e "$then/catalog.json" ] && [ -e "$then/catalog.json.sig" ] && ! same_release "$state" "$then"; then
-      if (check_signature "$state" "$then" "$scripts") >/dev/null 2>"$state/why"; then
-        rm -rf "$state/last"
-        mkdir "$state/last"
-        cp "$then/catalog.json" "$then/catalog.json.sig" "$state/last/"
-        cp "$then/public-keys.txt" "$state/trusted"
-        echo "$commit" >"$state/commit"
-        jq -r '(.apps[], .skills[]) | [.path, .sha256] | @tsv' "$then/catalog.json" >>"$state/published"
-        jq -r '(.apps[] | ["apps/\(.id)", .version]), (.skills[] | ["skills/\(.id)", .version]) | @tsv' \
-          "$then/catalog.json" >>"$state/versions"
-      else
-        echo "Note: the signature in commit $commit is not accepted. $(head -n 1 "$state/why")" >&2
+    extract "$commit" "$then" catalog.json catalog.json.sig public-keys.txt
+    if valid_keys "$then/public-keys.txt"; then
+      if [ ! -e "$keys" ] || [[ " $replaced_by " == *" $(hash_of "$then/public-keys.txt") "* ]]; then
+        cp "$then/public-keys.txt" "$keys"
       fi
     fi
-    if [ ! -e "$state/trusted" ] && [ -e "$then/public-keys.txt" ] && [ -z "$(keys_problem "$then/public-keys.txt")" ]; then
-      cp "$then/public-keys.txt" "$state/trusted"
+    [ -e "$keys" ] && [ -e "$then/catalog.json" ] && [ -e "$then/catalog.json.sig" ] || continue
+    if (signer_of "$then") >/dev/null 2>&1 && higher_sequence "$then"; then
+      count=$((count + 1))
+      cp "$then/catalog.json" "$work/releases/$count.json"
+      rm -rf "${last:?}"
+      mv "$then" "$last"
+      echo "$commit" >"$work/since"
     fi
-    rm -rf "$state/now"
-    mv "$then" "$state/now"
   done
 }
 
-candidate() {
-  local source=$1 folder=$2 name
-  mkdir -p "$folder"
-  plain "$source/catalog.json" || refuse "catalog.json is missing or not a plain file"
-  for name in catalog.json catalog.json.sig public-keys.txt; do
-    [ -e "$source/$name" ] || [ -L "$source/$name" ] || continue
-    plain "$source/$name" || refuse "$name is not a plain file"
-    cp "$source/$name" "$folder/$name"
-  done
+pin_of() {
+  git show "$1:scripts/common.sh" 2>/dev/null | grep '^replaced_by=' || echo 'replaced_by=""'
 }
 
-candidate_signer() {
-  local state=$1 folder=$2 scripts=$3 signer name same=true
-  if same_release "$state" "$folder"; then
-    echo "the key of the last signed release, unchanged"
+untouched_since() {
+  git diff --quiet "$1" HEAD -- "${data[@]}"
+}
+
+check_keys() {
+  local list=$now/public-keys.txt
+  [ "$(pin_of "$1")" = "$(pin_of HEAD)" ] || untouched_since "$1" ||
+    refuse "replaced_by changed together with the catalog: replace the keys in a pull request of their own"
+  if [ -n "$replaced_by" ]; then
+    valid_keys "$list" && [ "$(hash_of "$list")" = "${replaced_by##* }" ] ||
+      refuse "public-keys.txt is not the list that replaced_by in scripts/common.sh names"
+    cp "$list" "$keys"
+  elif [ -e "$keys" ]; then
+    cmp -s "$keys" "$list" || refuse "public-keys.txt is not what it was when it was first merged"
+  elif [ -e "$list" ]; then
+    valid_keys "$list" || refuse "public-keys.txt is not two different base64 Ed25519 public keys, each on a line"
+  fi
+}
+
+check_catalog() {
+  local problem
+  problem=$(jq -rs '
+    def time: type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z");
+    def bad($folder; $extension): (.id | type != "string" or (test("\\A[a-z][a-z0-9-]*\\z") | not))
+      or (.version | type != "number" or . < 1 or . != floor) or .path != "\($folder)/\(.id)-\(.version).\($extension)";
+    if length != 1 or (.[0] | .format != 2 or (.sequence | type != "number" or . < 1 or . != floor)) then "is not a format 2 catalog"
+    else .[0] |
+      if ([.published_at, .expires_at] | all(time)) | not then "has a date that is not like 2027-03-31T00:00:00Z"
+      elif [.apps, .skills] | any(map(.id) | length != (unique | length)) then "lists an id twice"
+      elif any(.apps[]; bad("apps"; "json")) or any(.skills[]; bad("skills"; "md")) then "has an entry with a bad id or version, or under another path than they give"
+      else "" end
+    end' "$now/catalog.json" 2>/dev/null) || problem="is not a format 2 catalog"
+  [ -z "$problem" ] || refuse "catalog.json $problem"
+}
+
+check_dates() {
+  local published expires left
+  read -r published expires left < <(jq -r '(.expires_at | fromdateiso8601) as $end
+    | [(.published_at | fromdateiso8601), $end, ($end - now | floor)] | @tsv' "$now/catalog.json") ||
+    refuse "catalog.json has a date that doesn't exist"
+  [ "$left" -gt 0 ] || refuse "the catalog expired on $(jq -r .expires_at "$now/catalog.json")"
+  [ $((expires - published)) -le 8640000 ] || refuse "the catalog is valid for more than 100 days"
+  [ "$left" -le 8640000 ] || refuse "the catalog expires more than 100 days from now"
+}
+
+check_signature() {
+  if same_release "$now"; then
+    echo "a trusted key, as before" >"$work/signer"
     return
   fi
-  signer=$(check_signature "$state" "$folder" "$scripts") || exit 1
-  for name in catalog.json catalog.json.sig public-keys.txt; do
-    cmp -s "$state/now/$name" "$folder/$name" || same=false
-  done
-  [ "$same" = false ] || refuse "this signature was merged together with its keys: remove it and sign again"
-  echo "$signer"
+  [ -e "$keys" ] || refuse "there is a signature but no trusted public key: merge public-keys.txt first, on its own"
+  signer_of "$now" >"$work/signer"
+  higher_sequence "$now" || refuse "the sequence is not higher than the last signed release's"
 }
 
-key_changes() {
-  local state=$1 keys=$2 key
-  [ -e "$state/trusted" ] && [ -e "$keys" ] || return 0
-  while IFS= read -r key; do
-    echo "  added    $key"
-  done < <(keys_in "$keys" | grep -Fxv -f <(keys_in "$state/trusted"))
-  while IFS= read -r key; do
-    echo "  removed  $key"
-  done < <(keys_in "$state/trusted" | grep -Fxv -f <(keys_in "$keys"))
+prepare() {
+  need_programs
+  work=$(mktemp -d)
+  trap 'rm -rf "${work:?}"' EXIT
 }
 
-entry_changes() {
-  jq -rn --slurpfile old "$1" --slurpfile new "$2" '
-    def entries: [(.apps[]? | {key: "apps/\(.id)", value: .}), (.skills[]? | {key: "skills/\(.id)", value: .})] | from_entries;
-    def clean: gsub("[^a-z0-9/-]"; "?");
-    ($old[0] | entries) as $a | ($new[0] | entries) as $b
-    | ($b | keys[] | select($a[.] == null) | "  added    \(clean) version \($b[.].version | tojson)"),
-      ($b | keys[] | select($a[.] != null and $a[.] != $b[.])
-        | "  changed  \(clean) version \($a[.].version | tojson) to \($b[.].version | tojson)"),
-      ($a | keys[] | select($b[.] == null) | "  removed  \(clean) version \($a[.].version | tojson)")'
+start() {
+  prepare
+  now=$work/now last=$work/last keys=$work/keys
+  mkdir "$work/releases"
+  git rev-parse --verify --quiet "$1^{commit}" >/dev/null || refuse "$1 is not a commit here"
+  [ "$(git rev-parse --is-shallow-repository)" = false ] ||
+    refuse "this clone has only part of the history: run git fetch --unshallow"
+  check_tree
+  extract HEAD "$now" -r -- "${data[@]}" public-keys.txt
+  [ -e "$now/catalog.json" ] || refuse "catalog.json is missing"
+  check_catalog
+  read_history "$1"
+  check_keys "$1"
 }

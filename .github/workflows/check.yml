@@ -55,12 +55,12 @@ jobs:
       - name: The scripts refuse what they should
         working-directory: gallery
         run: |
-          shellcheck -S warning scripts/*.sh
+          shellcheck -x -P scripts -S warning scripts/*.sh
           scripts/test.sh "$RUNNER_TEMP/taskto-gallery"
       - name: The entries install and work
         working-directory: taskto
         # taskto's own tests of the entries, on this repository's source. A skipped test
-        # would check nothing, so it fails the step.
+        # or part of one (its line is indented) would check nothing, so it fails the step.
         run: |
           set -o pipefail
           rm -rf gallery
@@ -69,7 +69,7 @@ jobs:
           export TASKTO_GALLERY_SOURCE="$PWD/gallery"
           go test -count=1 -tags dbguard -v ./internal/gallery ./internal/server -run 'Official|ContractSkill' | tee "$RUNNER_TEMP/tests"
           [ "$(grep -c '^--- PASS: TestOfficial' "$RUNNER_TEMP/tests")" -ge 7 ]
-          ! grep -q '^--- SKIP' "$RUNNER_TEMP/tests"
+          ! grep -E '^ *--- SKIP' "$RUNNER_TEMP/tests"
       - name: No outside references
         run: |
           go build -o "$RUNNER_TEMP/refguard" taskto/.github/scripts/refguard.go

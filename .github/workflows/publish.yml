@@ -1,6 +1,6 @@
 # Publishes the signed catalog to GitHub Pages, as one deployment. It holds no key: it
-# publishes only what scripts/release.sh verifies against the history: the keys trusted since the
-# last signed release, and a higher sequence than it had.
+# publishes only what scripts/release.sh verifies against the history: a signature by one of the two
+# keys first merged, and a higher sequence than the last signed release's.
 # Without a signature it publishes nothing and says so, and what is online stays.
 name: Publish
 
@@ -40,7 +40,7 @@ jobs:
         run: |
           status=0
           # HEAD^1 is main before this commit.
-          scripts/release.sh . "$RUNNER_TEMP/site" HEAD^1 > "$RUNNER_TEMP/said" 2>&1 || status=$?
+          scripts/release.sh "$RUNNER_TEMP/site" HEAD^1 > "$RUNNER_TEMP/said" 2>&1 || status=$?
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/said"
           case $status in
             0) echo "publish=true" >> "$GITHUB_OUTPUT" ;;

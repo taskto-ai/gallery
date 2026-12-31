@@ -16,7 +16,7 @@ if [ $# -ne 0 ]; then
   usage >&2
   exit 1
 fi
-. "$(cd "$(dirname "$0")" && pwd)/common.sh"
+. "$(dirname "$0")/common.sh"
 head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) || refuse "main's newest commit can't be read"
 [ "$head" = "$GITHUB_SHA" ] || refuse "main has moved on to $head: nothing was published from $GITHUB_SHA"
 echo "$GITHUB_SHA is the newest commit on main"
