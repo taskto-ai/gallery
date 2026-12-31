@@ -1,0 +1,83 @@
+# Checks every change. No secrets, and no private key exists here: a fork's pull request
+# runs all of it. Actions are pinned by commit (the tag is in the comment).
+name: Check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The taskto commit whose tool builds the catalog and whose tests try the entries.
+  # It is on taskto's main. Move it when the entries need something newer.
+  TASKTO_COMMIT: 1dae42965f411f38ab6fb87e2998ffe6c5b07ea2
+
+jobs:
+  check:
+    name: Check the gallery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gallery
+          # The whole history: the last signed release is found in it, and gitleaks reads it.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: taskto-ai/taskto
+          ref: ${{ env.TASKTO_COMMIT }}
+          path: taskto
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: taskto/go.mod
+          cache-dependency-path: taskto/go.sum
+      - name: Build the catalog tool
+        working-directory: taskto
+        run: go build -o "$RUNNER_TEMP/taskto-gallery" ./cmd/taskto-gallery
+      - name: The catalog is what the source builds
+        working-directory: gallery
+        # HEAD^1 is what the change goes on top of: main for a pull request, the commit
+        # before for a push to main.
+        run: |
+          set -o pipefail
+          scripts/check.sh "$RUNNER_TEMP/taskto-gallery" HEAD^1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The scripts refuse what they should
+        working-directory: gallery
+        run: |
+          shellcheck -x -P scripts -S warning scripts/*.sh
+          scripts/test.sh "$RUNNER_TEMP/taskto-gallery"
+      - name: The entries install and work
+        working-directory: taskto
+        # taskto's own tests of the entries, on this repository's source. A skipped test
+        # or part of one (its line is indented) would check nothing, so it fails the step.
+        run: |
+          set -o pipefail
+          rm -rf gallery
+          mkdir gallery
+          cp -R ../gallery/apps ../gallery/skills ../gallery/manifest.json ../gallery/catalog.json gallery/
+          export TASKTO_GALLERY_SOURCE="$PWD/gallery"
+          go test -count=1 -tags dbguard -v ./internal/gallery ./internal/server -run 'Official|ContractSkill' | tee "$RUNNER_TEMP/tests"
+          [ "$(grep -c '^--- PASS: TestOfficial' "$RUNNER_TEMP/tests")" -ge 7 ]
+          ! grep -E '^ *--- SKIP' "$RUNNER_TEMP/tests"
+      - name: No outside references
+        run: |
+          go build -o "$RUNNER_TEMP/refguard" taskto/.github/scripts/refguard.go
+          cd gallery && "$RUNNER_TEMP/refguard"
+      - name: Secret scan
+        working-directory: gallery
+        # Pinned by tag and digest. The source is piped in, so the container owns its copy.
+        run: |
+          tar -c . | docker run -i --rm --entrypoint sh \
+            mirror.gcr.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            -c 'mkdir /tmp/repo && tar -x -C /tmp/repo && cd /tmp/repo && git config --global --add safe.directory /tmp/repo && gitleaks detect --redact --no-banner --no-color --exit-code 1 --log-opts="--diff-merges=remerge HEAD" --source .'
