@@ -4,7 +4,7 @@ umask 077
 
 usage() {
   cat <<'TEXT'
-Makes the gallery's keys and signs its catalog. Run it on your own computer, never in CI.
+Makes the gallery's keys and signs its catalog. Run it where the private keys may be used, never in CI.
 It needs OpenSSL 3 or later, jq and git, and uses no network.
 
   scripts/sign.sh keys <private folder>

@@ -54,7 +54,7 @@ status=0
 "$root/scripts/release.sh" "$work/site" "$2" || status=$?
 case $status in
   0) echo "The signature is good: merging this to main publishes it." ;;
-  3) echo "Merging this to main publishes nothing until the owner signs it." ;;
+  3) echo "Merging this to main publishes nothing until it is signed." ;;
   *) exit 1 ;;
 esac
 jq -r '"Sequence \(.sequence), expires \(.expires_at)"' "$now/catalog.json"

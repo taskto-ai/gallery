@@ -16,9 +16,9 @@ compare the two before you use them.
 | `apps/<id>-<version>.json` | an app, in the format of the [bundled templates](https://github.com/taskto-ai/taskto/blob/main/docs/templates.md) |
 | `skills/<id>-<version>.md` | a skill's instructions |
 | `catalog.json` | the catalog, built from the rest and never edited by hand |
-| `catalog.json.sig` | the owner's signature over the exact bytes of `catalog.json`; missing while a release waits for it |
-| `public-keys.txt` | the two public keys a signature may be made with, one on a line; missing until the owner makes them, and never changed after that |
-| `scripts/` | the checks and the owner's signing script |
+| `catalog.json.sig` | the project's signature over the exact bytes of `catalog.json`; missing while a release waits for it |
+| `public-keys.txt` | the two public keys a signature may be made with, one on a line; missing until they are merged, and never changed after that |
+| `scripts/` | the checks and the signing script |
 
 ## The entries
 
@@ -118,16 +118,36 @@ dates.
 
 ### What protects the keys, and what doesn't
 
-The private keys are never on GitHub, so nothing there can sign with them. Someone who can merge here
-could still try to have a key of their own accepted:
+**The private keys are not offline.** Each is a file encrypted with a passphrase. The files and the
+passphrases are in the project's secret store, never on GitHub, and signing is done from one machine of
+the project, where its AI agents sign and renew. A key file and its passphrase are kept apart: no single
+access to the store that is used for this work reads both.
+
+What that protects against:
+
+- someone who takes over this repository, its workflows or a GitHub account can't sign: no key is there;
+- someone who gets only a key file, or only a passphrase, can't sign with it.
+
+What it doesn't, and keys kept offline would:
+
+- someone who takes over the signing machine, or who administers the secret store, can get both halves,
+  and then sign anything, from anywhere;
+- an agent that is misled, or makes a mistake, while it may sign can sign something it shouldn't. No
+  person has to fetch a key or type a passphrase;
+- both keys are in the same store, so what exposes one may expose the other. The second key helps when the
+  first is lost, and little when the store is broken into.
+
+Someone without a private key who can merge here could still try to have a key of their own accepted:
 
 - **Changing the keys** is refused whatever the change is, and whoever signs what afterwards. Trust never
   moves to another key through the history, so a chain of pull requests doesn't help either.
-- **Getting a key into the very first list** would work. So the owner compares both public keys with
-  their own key files before the first signature, and `sign.sh` asks for that.
+- **Getting a key into the very first list** would work. So both public keys are compared with the
+  private key files before the first signature, and `sign.sh` asks for that.
 - **Changing the scripts or the workflows first** gets round all of this, because the rules are files in
-  this repository: **whoever can merge a change of the scripts can change the rules.** Reviews, and the
-  owner's look at what changed outside the catalog before signing, stand against it. The scripts don't.
+  this repository: **whoever can merge a change of the scripts can change the rules.** The signing
+  script also runs where the keys are, so a bad change of it could take them. Reviews, and reading what
+  changed outside the catalog before signing, stand against it. The scripts don't. The same agents may
+  merge and sign here, so that reading is a check, not a second person's approval.
 
 If something signed by a stranger did go online, a server that already has the gallery on would refuse
 it: it trusts only the keys its operator typed in. A **new** operator who copies the keys from here
@@ -145,7 +165,7 @@ a catalog, and an installed app or skill is tied to the exact address and the ke
 another address or key it gets no more updates and has to be installed again. The address is a name of
 our own so that the hosting can move without changing it.
 
-## For the owner: going online, once
+## Going online, once
 
 GitHub Pages is already set to deploy from GitHub Actions with the domain `gallery.taskto.ai`, and only
 `main` may deploy. What is left, in this order:
@@ -156,13 +176,14 @@ GitHub Pages is already set to deploy from GitHub Actions with the domain `galle
    in front.
 3. When this repository's Settings → Pages says the DNS check passed and the certificate is there, turn
    on **Enforce HTTPS**. It can't be turned on before.
-4. Make the keys and publish the public ones in both places, below.
+4. Publish the public keys in both places, below.
 5. Sign the first release, below.
 
-## For the owner: the keys, once
+## The keys, once
 
-On your own computer, with git, jq and OpenSSL 3 or later (`openssl version`; macOS's own `openssl` is
-another program, so install one with a package manager). In a clone of this repository:
+The two keys are made and stored. They were made with this, which needs git, jq and OpenSSL 3 or later
+(`openssl version`; macOS's own `openssl` is another program, so install one with a package manager), in
+a clone of this repository:
 
 ```sh
 mkdir -m 700 ~/gallery-keys
@@ -172,24 +193,31 @@ scripts/sign.sh keys ~/gallery-keys
 It asks for a passphrase for each key and prints two public keys. `gallery-current.key` signs from now
 on. `gallery-next.key` is for the day the current one is lost or has to be replaced. Use long
 passphrases: the files are encrypted with AES-256 and a slow scrypt, so each use takes about a second,
-but a short passphrase can still be guessed by whoever has the file. Keep both files offline, on two
-separate media, with the passphrases somewhere else. The script refuses a folder inside a git repository.
+but a short passphrase can still be guessed by whoever has the file. Keep the files and the passphrases
+apart in the secret store, and leave no copy in the folder. The script refuses a folder inside a git
+repository.
 
-Publish the two public keys in two places, through a pull request in each, before anything is signed:
+Publish the two public keys in two places, through a pull request in each:
 
-- `public-keys.txt` here, one on a line, the current one first, in a pull request with nothing else.
-  **What is merged first counts for good**, so read the file in the pull request before you merge it;
-- "The official gallery" in taskto's `docs/gallery.md`.
+- `public-keys.txt` here, before anything is signed: one on a line, the current one first, in a pull
+  request with nothing else. **What is merged first counts for good**, so read the file in the pull
+  request before you merge it;
+- "The official gallery" in taskto's `docs/gallery.md`, which is merged once the first signed catalog is
+  online.
 
 `scripts/sign.sh public <private key>` prints a public key again.
 
-## For the owner: signing a release
+## Signing a release
+
+On the project's signing machine, in a full clone of this repository. Below, `~/gallery-keys` is a folder
+only you can read, outside every repository, that holds the encrypted key files while you sign. Delete
+them from it afterwards. Never print a private key or a passphrase, or put one in a command line.
 
 1. Open the check of the newest commit on `main`. **Sign only if the whole check is green**, not only
    the step with the hash. Its summary shows the sequence, the expiry date and the SHA-256 of
    `catalog.json`.
-2. Before you run anything, read what changed in the scripts themselves since the release you signed
-   last. The first command lists the commits that brought a signature: take the one you made.
+2. Before you run anything, read what changed in the scripts themselves since the last signed release.
+   The first command lists the commits that brought a signature: take the newest.
 
    ```sh
    git switch main && git pull
@@ -198,7 +226,7 @@ Publish the two public keys in two places, through a pull request in each, befor
    ```
 
    Before the first release there is none: read `scripts/` and `.github/` as they are, and compare the
-   two lines of `public-keys.txt` with your own keys. Both must be yours:
+   two lines of `public-keys.txt` with the stored private keys. Both must be the project's:
 
    ```sh
    cat public-keys.txt
@@ -218,9 +246,9 @@ Publish the two public keys in two places, through a pull request in each, befor
 
    Before it asks for the passphrase, `sign` shows the sequence, the dates, both trusted public keys, the
    entries added, changed and removed since the last signed release, and every other file that changed.
-   The first time it also asks for a `yes` that both keys are yours. Press Ctrl+C if anything there
-   surprises you. It refuses if the catalog isn't the one the check saw, and writes nothing unless the
-   signature verifies. The private key stays where it is: only `catalog.json.sig` is committed.
+   The first time it also asks for a `yes` that both keys are yours: answer only after the
+   comparison in step 2. Press Ctrl+C if anything there surprises you. It refuses if the catalog isn't the
+   one the check saw, and writes nothing unless the signature verifies. Only `catalog.json.sig` is committed, never a key.
 4. Open the pull request, wait for the check and merge it. That publishes. If the run failed for a
    reason outside the catalog, such as the DNS not being ready, start Publish by hand afterwards.
 5. Compare what is online. The first line must be the same SHA-256, and the second `200`:
@@ -234,9 +262,9 @@ Publish the two public keys in two places, through a pull request in each, befor
 
 A catalog is valid for 90 days, and the scripts refuse more than 100. After `expires_at` a server
 refuses it: installed apps and skills keep working, but nothing new can be installed from the gallery.
-**Only the owner can renew it**, so start two weeks before the date in `manifest.json`: raise the
-sequence, set `published_at` to today and `expires_at` 90 days later, build the catalog, delete
-`catalog.json.sig`, merge, and sign as above. This is needed even when no entry changed.
+Nothing renews it by itself, and only someone who can sign on the signing machine can, so start two weeks
+before the date in `manifest.json`: raise the sequence, set `published_at` to today and `expires_at` 90
+days later, build the catalog, delete `catalog.json.sig`, merge, and sign as above. This is needed even when no entry changed.
 
 ## If a key is lost or exposed
 
@@ -247,15 +275,17 @@ working, and have to be installed again to get updates. So go on signing with th
 you have it.
 
 **Replacing the keys** is for when someone else may have one, or when both are lost. It is rare, every
-operator has to change their settings, and nothing does it by itself:
+operator has to change their settings, nothing does it by itself, and the owner of the project decides
+it. If the signing machine or the secret store was broken into, take both keys as exposed and make two new
+ones:
 
-1. Make the new spare: `scripts/sign.sh key ~/gallery-keys/gallery-spare.key`.
+1. Make each new key: `scripts/sign.sh key ~/gallery-keys/gallery-spare.key`, under a name of its own.
 2. In one pull request that touches nothing else, write the new list of two keys to `public-keys.txt` and
    add its SHA-256 (`openssl dgst -sha256 -r public-keys.txt`) to `replaced_by` in `scripts/common.sh`,
    after a space if one is there already. From that commit on, only the new list is trusted, and older
    releases still count for the sequence and for the files that may not change. The check refuses this
    together with any change of the catalog, its signature or the entries. Whoever may merge a change of
-   the scripts could do the same, so nobody but the owner should.
+   the scripts could do the same, so nobody should without the owner's decision.
 3. Change the keys in taskto's `docs/gallery.md` too.
 4. Raise the sequence, build, merge, and sign with a key of the new list. `sign` shows both keys and asks
    for a `yes` again.
