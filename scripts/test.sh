@@ -166,8 +166,10 @@ files() {
     undo
     sign_with one
   done
+  commit
   echo 'catalog.json working-tree-encoding=UTF-16LE' >"$repo/.git/info/attributes"
-  accepted "attributes outside the commit change nothing"
+  outcome "attributes outside the commit change nothing" 0 "Verified: sequence" \
+    "$repo/scripts/release.sh" "$site" HEAD^
 
   copy_of listed
   dated catalog.json 1 -30 -0.01
