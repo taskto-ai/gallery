@@ -5,8 +5,7 @@ and Brazilian Portuguese, published as one signed catalog. A server shows them o
 turns the gallery on, and accepts the catalog only if the signature holds
 ([how the gallery works](https://github.com/taskto-ai/taskto/blob/main/docs/gallery.md)).
 
-**Nothing is published yet.** The planned address is `https://gallery.taskto.ai/`. It works once the
-first catalog is signed and online. The public keys are then in `public-keys.txt` and in
+Its address is `https://gallery.taskto.ai/`. The public keys are in `public-keys.txt` and in
 [taskto's documentation](https://github.com/taskto-ai/taskto/blob/main/docs/gallery.md#the-official-gallery):
 compare the two before you use them.
 
@@ -164,20 +163,6 @@ or when its operator refreshes.
 a catalog, and an installed app or skill is tied to the exact address and the key it came with. Under
 another address or key it gets no more updates and has to be installed again. The address is a name of
 our own so that the hosting can move without changing it.
-
-## Going online, once
-
-GitHub Pages is already set to deploy from GitHub Actions with the domain `gallery.taskto.ai`, and only
-`main` may deploy. What is left, in this order:
-
-1. Verify the domain for the organisation, so that nobody else on GitHub can claim the name: the
-   organisation's Settings → Pages → Add a domain, then add the TXT record it shows and press Verify.
-2. Add the DNS record `gallery.taskto.ai CNAME taskto-ai.github.io`, answered directly, without a proxy
-   in front.
-3. When this repository's Settings → Pages says the DNS check passed and the certificate is there, turn
-   on **Enforce HTTPS**. It can't be turned on before.
-4. Publish the public keys in both places, below.
-5. Sign the first release, below.
 
 ## The keys, once
 
