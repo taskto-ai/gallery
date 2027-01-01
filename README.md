@@ -181,8 +181,8 @@ GitHub Pages is already set to deploy from GitHub Actions with the domain `galle
 
 ## The keys, once
 
-The two keys are made and stored. They were made with this, which needs git, jq and OpenSSL 3 or later
-(`openssl version`; macOS's own `openssl` is another program, so install one with a package manager), in
+The two keys are made and stored. This is how a pair is made. It needs git, jq and OpenSSL 3 or later
+(`openssl version`; macOS's own `openssl` is another program, so install one with a package manager). In
 a clone of this repository:
 
 ```sh
@@ -248,7 +248,8 @@ them from it afterwards. Never print a private key or a passphrase, or put one i
    entries added, changed and removed since the last signed release, and every other file that changed.
    The first time it also asks for a `yes` that both keys are yours: answer only after the
    comparison in step 2. Press Ctrl+C if anything there surprises you. It refuses if the catalog isn't the
-   one the check saw, and writes nothing unless the signature verifies. Only `catalog.json.sig` is committed, never a key.
+   one the check saw, and writes nothing unless the signature verifies. Only `catalog.json.sig` is
+   committed, never a key.
 4. Open the pull request, wait for the check and merge it. That publishes. If the run failed for a
    reason outside the catalog, such as the DNS not being ready, start Publish by hand afterwards.
 5. Compare what is online. The first line must be the same SHA-256, and the second `200`:
@@ -264,7 +265,8 @@ A catalog is valid for 90 days, and the scripts refuse more than 100. After `exp
 refuses it: installed apps and skills keep working, but nothing new can be installed from the gallery.
 Nothing renews it by itself, and only someone who can sign on the signing machine can, so start two weeks
 before the date in `manifest.json`: raise the sequence, set `published_at` to today and `expires_at` 90
-days later, build the catalog, delete `catalog.json.sig`, merge, and sign as above. This is needed even when no entry changed.
+days later, build the catalog, delete `catalog.json.sig`, merge, and sign as above. This is
+needed even when no entry changed.
 
 ## If a key is lost or exposed
 
